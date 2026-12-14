@@ -604,6 +604,21 @@ header#top { padding-top: 18px; }
 .swatch { height: 70px; border: 3px solid var(--ink); border-radius: 12px; margin: 6px 0; box-shadow: 3px 3px 0 var(--ink); }
 .steps-t td.on { background: #fff3b0; }
 
+/* ---------------- telefono: tocchi comodi ---------------- */
+#quick-nav { display: none; align-items: center; justify-content: center; gap: 8px; padding: 8px 10px 0; }
+@media (max-width: 899px) { #top.has-3d #quick-nav { display: flex; } }
+.qn-btn { min-width: 48px; min-height: 48px; padding: 6px 12px; border-radius: 12px; border: 3px solid var(--ink); background: var(--yellow); color: var(--ink); font: 900 18px/1 var(--display); box-shadow: 3px 3px 0 var(--ink); touch-action: manipulation; }
+.qn-btn.boss { background: var(--red); color: #fff; font-size: 15px; }
+.qn-btn:disabled { opacity: 0.4; }
+.qn-lbl { min-width: 7.5em; text-align: center; color: #fff; font: 800 15px/1.1 var(--body); }
+@media (pointer: coarse) {
+  .map3d-stop { padding: 5px; }
+  .map3d-stop .dot { width: 44px; height: 44px; font-size: 20px; }
+  .map3d-stop .lbl { font-size: 13px; }
+  .chip-btn { min-height: 40px; }
+  .icon-btn { min-width: 44px; min-height: 44px; }
+}
+
 </style>
 </head>
 <body>
@@ -2417,7 +2432,7 @@ var ME = (window.ME = window.ME || {});
       var active = 1, hover = null, calm = ME.reducedMotion();
       var cam = { fov: 0.62, eye: [0, 20, 30], target: [0, 0, 0] };
       var tx = L[0].x, tz = 0, curX = tx, panX = null, dist = 30, dragged = false, first = true, ty = 2.6;
-      var tapAt = 0, tapKey = null;
+      var tapAt = 0, tapKey = null, lastH = 0;
       function wide() { return wrap.clientWidth >= 900; }
       function aim() {
         var a = stops[active] ? stops[active].s : L[0];
@@ -2448,6 +2463,20 @@ var ME = (window.ME = window.ME || {});
         }
       });
       window.addEventListener('pointerup', function () { down = false; setTimeout(function () { dragged = false; }, 0); });
+      /* tocco (o clic) sull'isola o sul modello 3D: sceglie la tappa più vicina, entro 46 px dal segmento
+         bottone–base. Così sul telefono non serve centrare il pallino. */
+      canvas.addEventListener('pointerup', function (ev) {
+        if (dragged) return;
+        var r = wrap.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, best = null, bd = 46;
+        Object.keys(stops).forEach(function (k) {
+          var h = stops[k].hit; if (!h) return;
+          var dx = h[2] - h[0], dy = h[3] - h[1], l2 = dx * dx + dy * dy;
+          var t = l2 ? Math.max(0, Math.min(1, ((x - h[0]) * dx + (y - h[1]) * dy) / l2)) : 0;
+          var d = Math.hypot(x - (h[0] + t * dx), y - (h[1] + t * dy));
+          if (d < bd) { bd = d; best = k; }
+        });
+        if (best !== null && opts.onPick) { tapAt = Date.now(); tapKey = stops[best].s.key; opts.onPick(stops[best].s.key); }
+      });
       window.addEventListener('pointercancel', function () { down = false; dragged = false; }); // scorrimento verticale della pagina
       window.addEventListener('resize', function () { aim(); loop.kick(); });
 
@@ -2492,13 +2521,22 @@ var ME = (window.ME = window.ME || {});
         scene.forEach(function (n) { G.flatten(n, null, items); });
         R.draw(items, cam);
         // pulsanti HTML sopra le tappe
+        var mapH = wrap.clientHeight, sizeStale = mapH !== lastH; lastH = mapH;
         Object.keys(stops).forEach(function (k) {
           var st = stops[k];
           var p = st.s ? R.project([st.s.x, st.s.key === 'boss' ? 10.4 : (3.9 + st.bounce) * 1.35, st.s.z]) : R.project(st.p);
           var elx = st.btn || st.tagEl;
           var vis = p.visible && p.x > -60 && p.x < R.width + 60;
           elx.style.visibility = vis ? 'visible' : 'hidden';
-          if (vis) elx.style.transform = 'translate(' + Math.round(p.x) + 'px,' + Math.round(p.y) + 'px) translate(-50%,-100%)';
+          var py = p.y;
+          if (st.btn) {
+            // il bottone resta tutto dentro la mappa (sul telefono quello del boss finiva tagliato in alto)
+            if (!st.h || sizeStale) st.h = st.btn.offsetHeight;
+            py = Math.max(st.h + 4, Math.min(mapH - 2, py));
+            var base = R.project([st.s.x, st.s.key === 'boss' ? 4 : 1, st.s.z]);
+            st.hit = vis ? [p.x, py - st.h / 2, base.x, base.y] : null; // per il tocco sull'isola o sul modello
+          }
+          if (vis) elx.style.transform = 'translate(' + Math.round(p.x) + 'px,' + Math.round(py) + 'px) translate(-50%,-100%)';
         });
       }
       var loop = G.loop(wrap, animate, calm ? 6 : 30);
@@ -4489,6 +4527,7 @@ ME.app = {
     t3.title = on3d ? 'Grafica 3D accesa: tocca per spegnerla' : 'Grafica 3D spenta: tocca per accenderla';
     t3.addEventListener('click', function () { ME.store.set('3d', !on3d); location.reload(); });
     document.getElementById('btn-formulario').addEventListener('click', function () { ME.sfx.play('click'); ME.formulario.open(); });
+    this.buildQuickNav();
     window.addEventListener('hashchange', function () { ME.app.route(); });
     if (/[?&]test\b/.test(location.search)) { ME.selftestPage(); return; }
     this.route();
@@ -4521,6 +4560,22 @@ ME.app = {
     this.build3d();
   },
 
+  /* telefono: riga "◀ tappa ▶ · Boss" sotto la mappa 3D, con tasti grandi (la mappa resta, ma non è l'unico modo) */
+  buildQuickNav: function () {
+    var self = this, N = ME.META.length;
+    function go(d) {
+      var cur = self.activeKey === 'boss' ? N + 1 : (+self.activeKey || 1), n = Math.max(1, Math.min(N + 1, cur + d));
+      ME.sfx.play('click'); location.hash = n > N ? '#boss' : '#t' + n;
+    }
+    this.qnPrev = ME.h('button', { class: 'qn-btn', type: 'button', text: '◀', 'aria-label': 'Tappa precedente', onclick: function () { go(-1); } });
+    this.qnNext = ME.h('button', { class: 'qn-btn', type: 'button', text: '▶', 'aria-label': 'Tappa successiva', onclick: function () { go(1); } });
+    this.qnLbl = ME.h('span', { class: 'qn-lbl' });
+    var boss = ME.h('button', { class: 'qn-btn boss', type: 'button', text: '💀 Boss', onclick: function () { ME.sfx.play('click'); location.hash = '#boss'; } });
+    var row = ME.h('div', { id: 'quick-nav' }, [this.qnPrev, this.qnLbl, this.qnNext, boss]);
+    var top = document.getElementById('top');
+    top.insertBefore(row, top.querySelector('.formulario-row'));
+  },
+
   /* mappa 3D al posto del percorso 2D (che resta pronto se il 3D non c'è o si spegne) */
   build3d: function () {
     var self = this, top = document.getElementById('top');
@@ -4544,6 +4599,12 @@ ME.app = {
   },
 
   markActive: function (key) {
+    this.activeKey = key;
+    if (this.qnLbl) {
+      this.qnLbl.textContent = key === 'boss' ? 'Arena boss' : 'Tappa ' + key + ' di ' + ME.META.length;
+      this.qnPrev.disabled = String(key) === '1';
+      this.qnNext.disabled = key === 'boss';
+    }
     if (ME.map3d && ME.map3d.ctrl) ME.map3d.ctrl.setActive(key);
     var stops = document.querySelectorAll('#path .stop');
     stops.forEach(function (s) {
